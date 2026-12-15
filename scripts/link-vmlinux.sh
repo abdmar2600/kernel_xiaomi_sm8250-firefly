@@ -194,9 +194,14 @@ gen_btf()
 
 	info "BTF" ${2}
 	vmlinux_link ${1}
+	# With ThinLTO, pahole can emit overlapping per-CPU variable entries.
+	# Keep the type and function metadata for this tree's BTF verifier.
+	if [ "${pahole_ver}" -ge 118 ]; then
+		pahole_flags="--skip_encoding_btf_vars"
+	fi
 	# This tree's BTF parser accepts kinds through DATASEC.
 	if [ "${pahole_ver}" -ge 123 ]; then
-		pahole_flags="--skip_encoding_btf_decl_tag --skip_encoding_btf_type_tag"
+		pahole_flags="${pahole_flags} --skip_encoding_btf_decl_tag --skip_encoding_btf_type_tag"
 	fi
 	if [ "${pahole_ver}" -ge 124 ]; then
 		pahole_flags="${pahole_flags} --skip_encoding_btf_enum64"

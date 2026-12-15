@@ -33,12 +33,20 @@ def verify_btf(btf, ident):
     matched = False
     index = 1
     while cursor < limit:
-        name, info, _ = struct.unpack_from("<3I", btf, cursor)
+        name, info, type_size = struct.unpack_from("<3I", btf, cursor)
         kind, length = (info >> 24) & 31, info & 65535
         if not 1 <= kind <= 15 or name >= len(strings):
             raise ValueError(f"Unsupported BTF type at ID {index}")
         if index == ident:
             matched = kind == 4 and strings[name:].split(b"\0", 1)[0] == b"bpf_ctx_convert"
+        if kind == 15:
+            end_of_variable = 0
+            for entry in range(length):
+                var_id, offset, size = struct.unpack_from("<3I", btf, cursor + 12 + 12 * entry)
+                if not var_id or not size or offset < end_of_variable or offset + size > type_size:
+                    section = strings[name:].split(b"\0", 1)[0].decode(errors="replace")
+                    raise ValueError(f"{section}: invalid BTF variable ID {var_id}, offset {offset}, size {size}")
+                end_of_variable = offset + size
         cursor += 12 + {1: 4, 3: 12, 4: 12 * length, 5: 12 * length, 6: 8 * length,
                         13: 8 * length, 14: 4, 15: 12 * length}.get(kind, 0)
         index += 1
