@@ -845,10 +845,14 @@ endif
 # Use make W=1 to enable them (see scripts/Makefile.extrawarn)
 KBUILD_CFLAGS += $(call cc-disable-warning, unused-but-set-variable)
 
+KBUILD_LDFLAGS += -O3
 ifdef CONFIG_LTO_CLANG
-KBUILD_LDFLAGS += -O3 --lto-O3 --strip-debug
-else
-KBUILD_LDFLAGS += -O3 --strip-debug
+KBUILD_LDFLAGS += --lto-O3
+endif
+
+# BTF generation needs DWARF after the LTO and temporary vmlinux links.
+ifndef CONFIG_DEBUG_INFO_BTF
+KBUILD_LDFLAGS += --strip-debug
 endif
 
 KBUILD_CFLAGS += $(call cc-disable-warning, unused-const-variable)
