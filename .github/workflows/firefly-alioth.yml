@@ -1,0 +1,83 @@
+name: Firefly Alioth BTF
+
+on:
+  push:
+    branches: [ci/alioth-tethering-btf]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: firefly-alioth-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      ARCH: arm64
+      LLVM: '1'
+      CROSS_COMPILE: aarch64-linux-gnu-
+      KSU_REVISION: 5785bdb8091304322f597f67d50e0b79f9815cb2
+      RESOLVER_REVISION: d8c344247a6b53a1f98ee8ac48586ef37c9ae793
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install the ARM64 build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc binutils-aarch64-linux-gnu bison clang-18 cpio flex gcc-aarch64-linux-gnu \
+            libelf-dev libssl-dev libzstd-dev lld-18 llvm-18 pahole zlib1g-dev
+          echo '/usr/lib/llvm-18/bin' >> "$GITHUB_PATH"
+
+      - name: Prepare the pinned dependencies
+        run: |
+          mkdir -p KernelSU
+          git -C KernelSU init
+          git -C KernelSU fetch --depth=1 https://github.com/Baka-SU/BakaSU.git "$KSU_REVISION"
+          git -C KernelSU checkout --detach FETCH_HEAD
+          test "$(git -C KernelSU rev-parse HEAD)" = "$KSU_REVISION"
+
+          resolver_source="$RUNNER_TEMP/resolver-source"
+          git init "$resolver_source"
+          git -C "$resolver_source" fetch --depth=1 https://github.com/abdmar2600/alioth-aosp-mainline.git "$RESOLVER_REVISION"
+          git -C "$resolver_source" checkout --detach FETCH_HEAD
+          test "$(git -C "$resolver_source" rev-parse HEAD)" = "$RESOLVER_REVISION"
+          make -j"$(nproc)" -C "$resolver_source/tools/bpf/resolve_btfids" ARCH=x86_64
+          resolver="$resolver_source/tools/bpf/resolve_btfids/resolve_btfids"
+          test -x "$resolver"
+          echo "BTF_RESOLVER=$resolver" >> "$GITHUB_ENV"
+
+      - name: Build and verify the kernel
+        run: |
+          mkdir -p dist
+          {
+            make O=out vendor/alioth_defconfig
+            scripts/kconfig/merge_config.sh -m -O out out/.config tools/firefly-ci/kernelsu.config
+            make O=out olddefconfig
+            for option in DEBUG_INFO_BTF DEBUG_INFO_DWARF4 SYSFS BPF_SYSCALL CGROUP_BPF COMPAT FAKE_UNAME_5_15 KSU KSU_MANUAL_HOOK; do
+              grep -Fx "CONFIG_$option=y" out/.config
+            done
+            make -j"$(nproc)" O=out RESOLVE_BTFIDS="$BTF_RESOLVER" Image
+            python3 tools/firefly-ci/verify_btf.py out/vmlinux out/arch/arm64/boot/Image | tee dist/btf.json
+            cp out/.config dist/alioth.config
+            cp out/arch/arm64/boot/Image dist/Image
+            (cd dist && sha256sum Image > SHA256SUMS)
+          } 2>&1 | tee dist/build.log
+
+      - name: Upload the build output and log
+        if: ${{ always() && hashFiles('dist/build.log') != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: firefly-alioth-btf-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
