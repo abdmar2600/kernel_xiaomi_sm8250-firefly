@@ -29,6 +29,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          submodules: true
 
       - name: Install the ARM64 build tools
         run: |
@@ -40,10 +41,6 @@ jobs:
 
       - name: Prepare the pinned dependencies
         run: |
-          mkdir -p KernelSU
-          git -C KernelSU init
-          git -C KernelSU fetch --depth=1 https://github.com/Baka-SU/BakaSU.git "$KSU_REVISION"
-          git -C KernelSU checkout --detach FETCH_HEAD
           test "$(git -C KernelSU rev-parse HEAD)" = "$KSU_REVISION"
 
           resolver_source="$RUNNER_TEMP/resolver-source"
