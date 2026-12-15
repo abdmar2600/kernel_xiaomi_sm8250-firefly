@@ -4393,8 +4393,11 @@ static int btf_vmlinux_map_ids_init(const struct btf *btf,
 		}
 		btf_id = btf_find_by_name_kind(btf, ops->map_btf_name,
 					       BTF_KIND_STRUCT);
-		if (btf_id < 0)
+		if (btf_id < 0) {
+			bpf_log(log, "map type %d is missing BTF struct %s: %d\n",
+				i, ops->map_btf_name, btf_id);
 			return btf_id;
+		}
 		*ops->map_btf_id = btf_id;
 	}
 

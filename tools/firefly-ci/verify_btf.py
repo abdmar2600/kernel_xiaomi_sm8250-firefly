@@ -23,7 +23,7 @@ def read_section(elf, wanted):
             return entry[3], elf[entry[4]:entry[4] + entry[5]]
     raise ValueError(f"Missing ELF section {wanted!r}")
 
-def verify_btf(btf, ident):
+def verify_btf(btf, ident, required_structs=()):
     magic, version, flags, header, type_start, type_size, string_start, string_size = struct.unpack_from("<HBB5I", btf)
     if (magic, version, flags) != (0xEB9F, 1, 0) or not ident:
         raise ValueError("Invalid BTF header or unresolved kernel context ID")
@@ -31,12 +31,18 @@ def verify_btf(btf, ident):
     limit = cursor + type_size
     strings = btf[header + string_start:header + string_start + string_size]
     matched = False
+    struct_counts = dict.fromkeys(required_structs, 0)
     index = 1
     while cursor < limit:
         name, info, type_size = struct.unpack_from("<3I", btf, cursor)
         kind, length = (info >> 24) & 31, info & 65535
         if not 1 <= kind <= 15 or name >= len(strings):
             raise ValueError(f"Unsupported BTF type at ID {index}")
+        if kind == 4 and struct_counts:
+            end = strings.find(b"\0", name)
+            struct_name = strings[name:end]
+            if struct_name in struct_counts:
+                struct_counts[struct_name] += 1
         if index == ident:
             matched = kind == 4 and strings[name:].split(b"\0", 1)[0] == b"bpf_ctx_convert"
         if kind == 15:
@@ -52,6 +58,9 @@ def verify_btf(btf, ident):
         index += 1
     if cursor != limit or not matched:
         raise ValueError("The kernel BTF ID does not resolve to struct bpf_ctx_convert")
+    invalid = [f"{name.decode()} ({count})" for name, count in struct_counts.items() if count != 1]
+    if invalid:
+        raise ValueError("Missing or ambiguous map BTF structs: " + ", ".join(invalid))
 
 
 if __name__ == "__main__":
@@ -78,7 +87,7 @@ if __name__ == "__main__":
     if not 0 <= offset <= len(ids) - 4:
         raise ValueError("Kernel context ID lies outside .BTF_ids")
     ident = struct.unpack_from("<I", ids, offset)[0]
-    verify_btf(btf, ident)
+    verify_btf(btf, ident, required_structs=(b"bpf_htab", b"bpf_shtab"))
     if image.find(btf) < 0:
         raise ValueError("The candidate Image does not contain its linked vmlinux BTF")
     print(json.dumps({"btf_bytes": len(btf), "context_btf_id": ident,
